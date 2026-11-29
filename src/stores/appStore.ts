@@ -342,7 +342,8 @@ const appendGlobalMessage = (
   time = stampNow()
 ) => {
   if (!session.inBus) return; // 总览选择性加入：未加入的会话不汇入总线
-  // markRaw：消息对象创建后不再修改，跳过深层响应式代理，省掉每帧的代理访问
+  // markRaw：总线消息对象创建后不再修改，跳过深层响应式代理，省掉每帧的代理访问
+  //（会话消息例外：半行兜底后会被 patchMessageText 就地补齐，见 appendSessionMessage）
   globalMessages.value.push(
     markRaw({
       id: `${Date.now()}-${Math.random()}`,
@@ -379,7 +380,7 @@ const appendSessionMessage = (
   bytes?: number[],
   hexSnap = session.hexMode ?? false,
   time = stampNow()
-) => {
+): SessionMessage => {
   // 入队时刻的显示开关快照：HEX/方向前缀只对新数据生效，旧消息保持原样；
   // 方向显示关闭期间入队的行标记 hidden（不补显示：重开后只显示新数据，隐藏期数据不入框）
   const hex = hexSnap;
@@ -395,17 +396,28 @@ const appendSessionMessage = (
     snap: snapOf(session.filterRx ?? true, session.filterTx ?? true, hex),
     hidden: direction === 'RX' ? !(session.filterRx ?? true) : !(session.filterTx ?? true),
   };
-  // markRaw：同 appendGlobalMessage，消息对象之后不会再被改写（只有数组的 push/splice）
+  // markRaw：同 appendGlobalMessage。消息对象入库后仅在“半行兜底后数据继续到达”时
+  // 由 patchMessageText 就地补齐（version 递增驱动渲染层重测），不走深层响应式
   session.messages.push(markRaw(message));
 
   if (session.messages.length > SESSION_MESSAGE_TRIM_AT) {
     session.messages.splice(0, session.messages.length - SESSION_MESSAGE_CAP);
+    // 裁剪可能把某条“半行兜底消息”裁出数组，而它的 carry 还挂着 msg 引用：之后该来源的数据
+    // 会继续补到一个已不在列表里的对象上，界面上永远看不到。同步解除挂接，让后续数据重新兜底成行。
+    // （只看保留段的尾部即可：被裁掉的消息不可能出现在尾部）
+    const carryMap = lineCarry.get(session.id);
+    if (carryMap) {
+      for (const [src, c] of carryMap) {
+        if (c.msg && !session.messages.includes(c.msg)) carryMap.set(src, { ...c, msg: undefined, shown: 0 });
+      }
+    }
     // 静默丢弃会让用户误以为数据都在，裁剪时提示一次并指路日志导出
     if (!session.warnedOverflow) {
       session.warnedOverflow = true;
       notify(`消息已达 ${SESSION_MESSAGE_CAP} 行上限，最早的数据已移出界面；需要完整日志请用「导出」或 nn 命令行`);
     }
   }
+  return message;
 };
 
 // ---------- 中央通知（toast） ----------
@@ -780,6 +792,10 @@ const closeSerial = async (session: ConnectionSession) => {
     const result = await invoke<string>('serial_close', { port: session.config.port });
     session.status = 'closed';
     session.statusMsg = result;
+    // 断开保尾：与 serial-disconnect 处理器同口径——先刷出合帧与尚未显示的半行，
+    // 再清解码状态。否则用户手动关闭时，不换行设备的最后一句（≤120ms 窗口内）被静默丢弃
+    flushFrame();
+    flushPartialLines();
     // 丢弃残留的 UTF-8 半字符，重开后不会与旧数据拼接
     resetDecoders(session);
     // 会话关闭联动：生效中的转发涉及该会话则自动关闭
@@ -801,6 +817,9 @@ const closeNet = async (session: ConnectionSession) => {
     const result = await invoke<string>('net_close', { key: session.id });
     session.status = 'closed';
     session.statusMsg = result;
+    // 断开保尾：与 net-disconnect 处理器同口径（见 closeSerial）
+    flushFrame();
+    flushPartialLines();
     resetDecoders(session);
     stopForwardIfInvolved(session.id);
     releaseLoopFor(session.id);
@@ -1171,10 +1190,16 @@ const resetDecoders = (session: ConnectionSession) => {
 // 但设备不一定按行结尾：数据静默 PARTIAL_FLUSH_MS 后，半行也要当一条刷出来，
 // 否则“不换行的日志一条都看不见”（终端是边收边显示的，这里用静默计时器逼近该观感）。
 // 键 = 会话 id → 来源前缀（TCP 服务端/UDP 多来源各自维护自己的半行，不会互相串行）。
-type LineCarry = { text: string; session: ConnectionSession; prefix: string; at: number };
+// msg：这条半行通过静默兜底入库后对应的消息引用（尚未显示过的半行为 undefined）。
+// 挂接后数据继续到达时**就地补齐这条消息**而不是新开一行——否则持续不换行的数据
+// 会被周期性切成多段，正是“每隔一段就换行刷新上去”的根源。
+// shown：msg 已显示的字符数（按去掉末尾 \r 的可见文本计），补齐时据此取缺截。
+type LineCarry = { text: string; session: ConnectionSession; prefix: string; at: number; msg?: SessionMessage; shown: number };
 const lineCarry = new Map<string, Map<string, LineCarry>>();
 // 半行上限：设备吐无换行的二进制流时不能无限攒（与 nn 的 64KB 强制切行一致）
 const LINE_CARRY_MAX = 64 * 1024;
+// 静默兜底间隔：数据停了这么久还没等来换行，就把攒着的半行显示出来
+// （终端是边收边显示的，这里用静默计时逼近该观感）
 const PARTIAL_FLUSH_MS = 120;
 let carryTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -1187,8 +1212,14 @@ const carryOf = (session: ConnectionSession) => {
   return perSession;
 };
 
-// 把本批文本切成“可成行的完整行”，末尾半行写回 carry（时间戳在入库时按写入时刻取）
-const takeLines = (session: ConnectionSession, prefix: string, text: string, at: number, source = prefix): string[] => {
+// 把本批文本切成“可成行的完整行”，末尾半行写回 carry。
+// 行与消息的对应关系：**一行 = 一条消息**，不论这一行是靠换行成行，还是先被兜底显示、后来才等到换行：
+//   - 已通过兜底入库的半行（carry.msg 存在）：之后的数据一律**就地补齐同一条消息**，不新开行；
+//     等到换行真正成行时，把最后缺的那截补上，这条消息就此结束（msg 置空，新半行从零开始）。
+//   - 尚未显示的半行：什么都不做，等换行（或 120ms 静默兜底）再显示。
+// 这正是“持续到达的数据不会被周期性切成多段换行刷新”的保证。
+// 长度口径统一为“去掉末尾 \r 的可见文本”（兜底入库时同样去 \r），CRLF 分两次到达也不会错位。
+const takeLines = (session: ConnectionSession, prefix: string, text: string, at: number, source: string): string[] => {
   const perSession = carryOf(session);
   const carry = perSession.get(source);
   const buf = (carry?.text ?? '') + text;
@@ -1199,25 +1230,102 @@ const takeLines = (session: ConnectionSession, prefix: string, text: string, at:
     parts.push(tail.slice(0, LINE_CARRY_MAX));
     tail = tail.slice(LINE_CARRY_MAX);
   }
-  perSession.set(source, { text: tail, session, prefix, at });
-  return parts.map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
+  const stripCr = (line: string) => (line.endsWith('\r') ? line.slice(0, -1) : line);
+  // RX 显示开关在兜底后被关掉：已挂接的消息是"可见"的，继续补齐会把关闭期间的数据泄露到可见行。
+  // 断开挂接并只用本批新数据重新切行：关闭前的半行（carry.text）已经显示过，不能再参与拼接；
+  // 本批数据按当前开关入库（RX 关 → appendSessionMessage 标 hidden，"关闭期间数据不入框"）。
+  if (carry?.msg && carry.msg.direction === 'RX' && !(session.filterRx ?? true)) {
+    // 只用本批新数据重切：关闭前的半行已显示过，不能参与拼接。
+    // 与正常路径同样执行 64KB 强制切行（否则 RX 关闭期间无换行大流量会让 carry 无限增长）；
+    // 首段若为空串（本批以 \n 开头，换行归属上一行）跳过，避免入库一条空消息（总线不看 filterRx，会显示空行）。
+    const fresh = text.split('\n');
+    let freshTail = fresh.pop() ?? '';
+    while (freshTail.length >= LINE_CARRY_MAX) {
+      fresh.push(freshTail.slice(0, LINE_CARRY_MAX));
+      freshTail = freshTail.slice(LINE_CARRY_MAX);
+    }
+    perSession.set(source, { text: freshTail, session, prefix, at, shown: 0, msg: undefined });
+    return (fresh[0] === '' ? fresh.slice(1) : fresh).map(stripCr);
+  }
+  if (carry?.msg) {
+    // 消息已显示了 carry.shown 个字符；把“从 shown 到当前行尾”的缺截补上。
+    // 成行：parts[0] 就是 carry.text + 本批首截拼成的完整行，缺截 = 它去掉 shown 之后的部分；
+    //       这条消息到此结束（msg 置空，新半行从零开始），parts 其余元素才是新行。
+    // 未成行（parts 为空）：缺截 = 当前半行去掉 shown 之后的新增部分，消息继续“在显示中”。
+    const full = stripCr(parts.length > 0 ? parts[0] : tail);
+    if (full.length > carry.shown) patchMessageText(session, prefix, at, carry.msg, full.slice(carry.shown));
+    if (parts.length > 0) {
+      parts.shift(); // parts[0] 已并入原消息，其余才是新行
+      perSession.set(source, { text: tail, session, prefix, at, shown: 0, msg: undefined });
+    } else {
+      perSession.set(source, { text: tail, session, prefix, at, shown: full.length, msg: carry.msg });
+    }
+    return parts.map(stripCr);
+  }
+  perSession.set(source, { text: tail, session, prefix, at, shown: 0, msg: undefined });
+  return parts.map(stripCr);
 };
 
-// 静默兜底：把各来源攒着的半行各当成一条消息刷出（数据不换行时也能立刻看到内容）
+// 就地延长一条已入库的消息（半行兜底后数据继续到达）。
+// 消息对象是 markRaw 的（不走深层响应式）：这里除了递增消息自身的 version（供 v-memo 比对），
+// 还要把“哪些消息被补齐了”追加到响应式事件流 patchedMessages，渲染层各自按游标消费
+// 并重测这些行的高度——否则模板读 markRaw 对象的 version 不会建立任何依赖，界面永远停在兜底时的内容。
+// 只追加、不去重、不清空：视图侧只读不写，避免"在 watch 回调里改被 watch 的源"的递归
+// 和多实例（单屏 + 分屏多个 MessageFlow）互相抢消费的问题；游标由各视图自己维护。
+// 元素带 sessionId：多个 MessageFlow 实例（单屏 + 分屏各面板）都 watch 这条流，
+// 视图侧先按会话过滤，别的会话的补齐不触发本实例的窗口重算与贴底。
+export const patchedMessages = ref<Array<{ sessionId: string; message: SessionMessage }>>([]);
+let patchTrimTimer: ReturnType<typeof setTimeout> | undefined;
+const patchMessageText = (session: ConnectionSession, prefix: string, at: number, message: SessionMessage, extra: string) => {
+  message.text += extra;
+  message.logSeg = splitLogTags(message.text);
+  message.version = (message.version ?? 0) + 1;
+  // 总线（总览）是跨会话概览，没有“就地补齐”语义：补齐的缺截作为新条目追加，
+  // 否则总线只看得到兜底时的第一段、之后的内容永久缺失（改动前至少分段齐全，不能回归）
+  appendGlobalMessage(session, 'RX', prefix + extra, stampAt(at));
+  patchedMessages.value = [...patchedMessages.value, { sessionId: session.id, message }];
+  // 事件流只增不减会一直涨：静默 1s 后裁到空（所有视图早已消费完），定时器只挂一个
+  if (patchTrimTimer === undefined) {
+    patchTrimTimer = setTimeout(() => {
+      patchTrimTimer = undefined;
+      patchedMessages.value = [];
+    }, 1000);
+  }
+};
+
+// 静默兜底：设备不发换行（或一行尚未传完就暂停）时，把攒着的半行显示出来，
+// 否则“不换行的日志一条都看不见”。只对“从未显示过”的半行各入库**一条**消息并挂接到 carry；
+// 之后数据继续到达时由 takeLines 就地补齐这条消息，不会周期性切成多段。
+// 半行可见文本：去掉末尾 \r（CRLF 的 CR 先到时不把它算进“已显示”）
+const carryVisible = (carry: LineCarry) => (carry.text.endsWith('\r') ? carry.text.slice(0, -1) : carry.text);
+
+// 撤销挂起的兜底计时器。直接写 carryTimer = undefined 是不够的——定时器对象还活着，
+// 之后 scheduleCarryFlush 的“只挂一个”守卫失效，会叠出第二条永久并行的定时器链
+//（断开事件处理器在计时窗口内直接调 flushPartialLines 时就会触发）。
+const cancelCarryFlush = () => {
+  if (carryTimer !== undefined) {
+    clearTimeout(carryTimer);
+    carryTimer = undefined;
+  }
+};
+
 const flushPartialLines = () => {
-  carryTimer = undefined;
-  // 本批 pending 的入队序号早于这些半行的提交时刻，先提交它们以保持时间线顺序
-  flushFrame();
+  cancelCarryFlush();
+  // 本批 pending 的入队序号早于这些半行的提交时刻，先提交它们以保持时间线顺序。
+  // fromPartial：flushFrame 末尾不要再挂兜底计时器——那会在本函数判定“无需再挂”之后
+  // 留下一个多余的空跑定时器，由本函数结尾统一决定是否续挂。
+  flushFrame(true);
   for (const perSession of lineCarry.values()) {
     for (const [source, carry] of [...perSession]) {
-      const text = carry.text.endsWith('\r') ? carry.text.slice(0, -1) : carry.text;
-      perSession.delete(source);
-      if (!text) continue;
+      const text = carryVisible(carry);
+      // 已挂接消息的半行说明早已显示过（之后由 takeLines 就地补齐），只入库“从未显示过”的半行
+      if (!text || carry.msg) continue;
       carry.session.messageCount += 1;
       // 半行兜底：时间戳仍用该行最后一个字节的到达时间，不是 120ms 后刷出的时刻
       const carryStamp = stampAt(carry.at);
       appendGlobalMessage(carry.session, 'RX', carry.prefix + text, carryStamp);
-      appendSessionMessage(carry.session, 'RX', carry.prefix + text, undefined, false, carryStamp);
+      const msg = appendSessionMessage(carry.session, 'RX', carry.prefix + text, undefined, false, carryStamp);
+      perSession.set(source, { ...carry, shown: text.length, msg });
     }
   }
   if (hasPendingCarry()) scheduleCarryFlush();
@@ -1228,11 +1336,15 @@ const scheduleCarryFlush = () => {
   carryTimer = setTimeout(flushPartialLines, PARTIAL_FLUSH_MS);
 };
 
-// 是否还有没刷出的半行（有才需要挂兜底计时器）
+// 是否还有“等兜底”的半行：可见文本非空、且尚未显示过（没挂接消息）。
+// 口径必须与 flushPartialLines 一致（按去 \r 后的可见文本判）：否则 text === '\r' 的 carry
+// 会被这里判为“有 pending”而续挂计时器，被 flushPartialLines 判为空而跳过——每 120ms 永久空跑。
+// 已挂接消息的半行由 takeLines 就地补齐，不需要计时器。
 const hasPendingCarry = () => {
   for (const perSession of lineCarry.values()) {
     for (const carry of perSession.values()) {
-      if (carry.text) return true;
+      if (carry.msg) continue;
+      if (carryVisible(carry)) return true;
     }
   }
   return false;
@@ -1287,7 +1399,9 @@ const cancelFrame = () => {
   }
 };
 
-const flushFrame = () => {
+// fromPartial：由 flushPartialLines 调用。此时兜底计时器已撤销、是否续挂由调用方结尾统一决定，
+// 本函数末尾不再挂（否则会留下一个多余的空跑定时器）。
+const flushFrame = (fromPartial = false) => {
   if (flushing) return;
   frameScheduled = false;
   cancelFrame(); // 两条通道只有先到的一次生效，另一条撤销
@@ -1323,7 +1437,7 @@ const flushFrame = () => {
       }
     }
     // 还留着没等到换行的半行：挂一个静默兜底，避免“不换行的日志一条都不显示”
-    if (hasPendingCarry()) scheduleCarryFlush();
+    if (!fromPartial && hasPendingCarry()) scheduleCarryFlush();
   } finally {
     flushing = false;
   }
@@ -1332,8 +1446,9 @@ const flushFrame = () => {
 const scheduleFrame = () => {
   if (frameScheduled) return;
   frameScheduled = true;
-  frameRaf = requestAnimationFrame(flushFrame);
-  frameTimer = setTimeout(flushFrame, 250);
+  // 包一层：rAF 回调会把时间戳传给第一个参数（fromPartial），不能直接引用 flushFrame
+  frameRaf = requestAnimationFrame(() => flushFrame());
+  frameTimer = setTimeout(() => flushFrame(), 250);
 };
 
 // 写入一段接收数据（一个来源在前缀分段内的一批字节）
@@ -1595,10 +1710,13 @@ export const disposeApp = () => {
   // 重置全部流式解码器、行缓冲、写队列与忙标记，下一次 initApp 从干净状态开始
   decoderMap = new WeakMap();
   lineCarry.clear();
-  if (carryTimer !== undefined) {
-    clearTimeout(carryTimer);
-    carryTimer = undefined;
+  cancelCarryFlush();
+  // 补齐事件流的裁剪定时器与残留事件：销毁后不得再改状态
+  if (patchTrimTimer !== undefined) {
+    clearTimeout(patchTrimTimer);
+    patchTrimTimer = undefined;
   }
+  patchedMessages.value = [];
   writeQueues = new WeakMap();
   busySessions.clear();
   unlistenSerialData?.();

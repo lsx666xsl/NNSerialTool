@@ -37,8 +37,9 @@ export type NetConfig = {
 
 // 会话内的一条收发记录：流式渲染的最小单元，time 只在需要时展示。
 // raw 为原始字节（十六进制显示模式用；发送侧为实际写出的 UTF-8 字节）
-// hexText / logSeg 是入库时一次性算好的派生文本：消息入库后不再变化，渲染层直接读，
-// 避免每帧对 2000 行重算 HEX 与等级切片（v-memo 在“满 2000 条裁剪”稳态下会逐帧失效）
+// hexText / logSeg 是入库时一次性算好的派生文本：渲染层直接读，
+// 避免每帧对 2000 行重算 HEX 与等级切片（v-memo 在“满 2000 条裁剪”稳态下会逐帧失效）。
+// 唯一的例外：设备不发换行时，半行兜底入库的那条消息会随数据继续到达而就地补齐（见 version）。
 export type SessionMessage = {
   id: string;
   time: string;
@@ -53,6 +54,9 @@ export type SessionMessage = {
   snap?: { rx: boolean; tx: boolean; hex: boolean };
   // 入队时刻该方向显示开关处于关闭 → 整行隐藏（不补显示：重开只显示新数据）
   hidden?: boolean;
+  // 内容版本号：仅"半行兜底后数据继续到达"时递增（同一条消息就地补齐）。
+  // 消息对象是 markRaw 的，渲染层靠它得知该行需要重渲染并重测行高。
+  version?: number;
 };
 
 // 一个 ConnectionSession 就是一条独立连接，也就是界面左侧列表中的一项。

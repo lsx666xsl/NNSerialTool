@@ -154,7 +154,9 @@ watch(
   box-shadow: inset 0 0 0 1px rgba(59, 111, 212, 0.3);
 }
 
-/* 列头：与消息行同栅格对齐，指示各列内容类型 */
+/* 列头：与消息行同栅格对齐，指示各列内容类型。
+   容器有 10px padding，sticky top:0 会停在 padding 之内——列头上方那条 10px 带子会透出
+   上一条消息的半截文字。用负外边距把容器 padding 吃掉，让列头真正贴到容器顶边。 */
 .list-header {
   position: sticky;
   top: 0;
@@ -162,7 +164,8 @@ watch(
   display: grid;
   grid-template-columns: minmax(0, 104px) minmax(0, 120px) 46px minmax(60px, 1fr);
   gap: 10px;
-  padding: 6px 8px;
+  margin: -10px -10px 0;
+  padding: 6px 18px;
   font-size: 12px;
   color: #6b7280;
   border-bottom: 1px solid rgba(23, 26, 33, 0.12);

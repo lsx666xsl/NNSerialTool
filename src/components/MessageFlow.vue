@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { SessionMessage } from '../types';
-import { fontSize, showMessageMeta } from '../stores/appStore';
+import { fontSize, patchedMessages, showMessageMeta } from '../stores/appStore';
 import MessageChunk from './MessageChunk.vue';
 
 // 流式消息区：详情视图与分屏视图共用。
@@ -10,6 +10,8 @@ import MessageChunk from './MessageChunk.vue';
 // 勾选后只要有新消息就滚到最底下；“↓ 最新”按钮仅在「内容溢出出现滚动条 且 不在底部」时动态出现。
 // 支持 Ctrl+滚轮实时调整字号（11-22）。
 const props = defineProps<{
+  // 所属会话 id：用于过滤 store 的补齐事件流（patchedMessages 是全局的，多实例共用）
+  sessionId: string;
   messages: SessionMessage[];
   autoScroll: boolean;
 }>();
@@ -26,6 +28,11 @@ const visibleRows = shallowRef<SessionMessage[]>([]);
 let syncedCount = 0;
 let syncedHead = '';
 let lastMessageArray: SessionMessage[] | undefined;
+// 当前正在跟住的"增长行"（见 stickToRow）：声明在这里是因为 syncVisible 要在切换会话时清它，
+// 而 syncVisible 的 immediate 首跑发生在 setup 同步阶段，晚于这里声明会触发 TDZ。
+// stickingRowAt：最后一次补齐该行的时刻——超过 500ms 没补齐视为"已停止增长"，新行来了就贴底。
+let stickingRow: SessionMessage | undefined;
+let stickingRowAt = 0;
 // 可见行数组的内容版本号：原地追加后靠它触发窗口重算（可见数组本身不再是“每帧新对象”）
 const rowsVersion = ref(0);
 
@@ -38,6 +45,7 @@ const syncVisible = () => {
     syncedHead = '';
     visibleRows.value = [];
     rowsVersion.value++;
+    stickingRow = undefined; // 切换会话：上一会话的增长行不再有效
   }
   const rebuilt = all.length < syncedCount || (syncedCount > 0 && all[0]?.id !== syncedHead);
   if (rebuilt) {
@@ -62,6 +70,47 @@ const syncVisible = () => {
   rowsVersion.value++;
 };
 
+// 就地增长的行（半行兜底后数据继续到达）：消息对象是 markRaw 的，数组长度不变、
+// 模板读它的字段也不建立响应式依赖，上面的 length watch 不会触发。
+// 由 store 的 patchedMessages 事件流驱动（patchMessageText 只追加）：本实例按游标消费新增部分，
+// 把这些行的实测高度退回重测，并重算窗口切片让 v-memo 按 [id, version] 只放行被补齐的那一行。
+// 只读不写：单屏 + 分屏多个 MessageFlow 实例各自维护游标，互不干扰，也没有"watch 里改源"的递归。
+let patchCursor = 0;
+watch(patchedMessages, (stream) => {
+  // 事件流被 store 裁短（静默后清空）时游标失配：从头处理
+  if (patchCursor > stream.length) patchCursor = 0;
+  // 只处理属于本会话的补齐：单屏 + 分屏多个实例都 watch 这条流，别的会话的消息不在本列表里
+  let growing: SessionMessage | undefined;
+  for (; patchCursor < stream.length; patchCursor++) {
+    if (stream[patchCursor].sessionId !== props.sessionId) continue;
+    invalidateRowHeight(stream[patchCursor].message);
+    growing = stream[patchCursor].message; // 同一帧多次补齐取最后一条即可
+  }
+  if (!growing) return;
+  rowsVersion.value++;
+  queueMeasure();
+  // 跟随中：贴住"正在增长的那条"而不是列表底部——它可能排在列表中部，
+  // 贴底部会让用户看不到最新内容（自动滚动的直觉是"跟着正在发生的事走"）。
+  // 但增长行后面若已经排了更新的行（如紧接着的 TX），"正在发生的事"就是那些新行——
+  // 此时贴增长行会把 scrollTop 从底部往回拽（实测 816→802，dist 61px），应贴底。
+  if (props.autoScroll && !followPaused) {
+    void nextTick(() => {
+      // 贴底后增长行仍完整可见（底边在视口内）→ 贴底，两边都看得到；
+      // 否则（增长行在列表中部、会被推出视口）→ 贴增长行。用 target 贴底位置预判，不实际滚动。
+      const el = flowEl.value;
+      const rows = visibleRows.value;
+      if (!el || rows[rows.length - 1] === growing) { stickToRow(growing); return; }
+      const i = rows.indexOf(growing);
+      const want = Math.max(0, el.scrollHeight - el.clientHeight);
+      const growingBottomAtBottom = prefixTo(i) + heightAt(i); // 贴底后增长行底边的绝对位置
+      const topAtBottom = want; // 贴底后视口顶边的绝对位置
+      // 容差 2px（像素）：底边恰在视口顶边附近时视为"仍可见"。注意 OVERSCAN 是行数不是像素，不能混用。
+      if (growingBottomAtBottom > topAtBottom - 2) stickToBottom();
+      else stickToRow(growing);
+    });
+  }
+});
+
 // 按帧同步：数组身份变化（切换会话）或长度变化都触发，等长切换不会复用旧数据
 watch([() => props.messages, () => props.messages.length], syncVisible, { flush: 'pre', immediate: true });
 
@@ -71,12 +120,17 @@ const isEmpty = computed(() => {
 });
 
 // 少量消息时保持原来的终端式“贴底”观感：窗口显示在可视区底部；
-// 超过一屏后交给正常滚动位置控制，不影响虚拟索引
+// 超过一屏后交给正常滚动位置控制，不影响虚拟索引。
+// 高度用**内容盒**（clientHeight 去掉上下 padding）：clientHeight 含 padding，
+// 按它算出的 margin 会让 scrollHeight 比 clientHeight 多出一个 padding 之和——
+// 内容不足一屏时也出现一条只能拉 16px 的"假滚动条"（实测 gap=16 且拉到底被夹回）。
+const PAD_Y = 16; // .message-flow padding 8px × 2（与样式保持一致）
 const bottomGap = computed(() => {
   version.value;
   viewH.value;
   scrollTop.value;
-  return scrollTop.value === 0 ? Math.max(0, viewH.value - totalHeight()) : 0;
+  // 再留 1px：行高整数化/estimated→实测的细微误差不会把 scrollHeight 顶过 clientHeight
+  return scrollTop.value === 0 ? Math.max(0, viewH.value - PAD_Y - totalHeight() - 1) : 0;
 });
 
 // ==================================================================
@@ -96,7 +150,10 @@ const estimateFor = (fontPx: number, withMeta: boolean) =>
 const OVERSCAN = 6; // 视口上下各多渲染几行，避免快速滚动出现空白
 
 let hArr = new Float64Array(4096); // 每行实测高度；0 = 未测量（按 estH 计）
-let estH = estimateFor(14, true); // 当前估计行高（初始按默认字号 14px + 标签显示）
+// 当前估计行高：初值按**用户实际**的字号/标签开关算（都是持久化的，挂载时已是最终值）。
+// 之前硬编码 14px+标签：默认字号 12 下每行高估 3px，13 行就多出 40px——出现假滚动条，
+// 且用户第一次拖动触发测量时滚动范围中途收缩、scrollTop 被夹回（"滚动条拉不下去/弹回"的根因之一）。
+let estH = estimateFor(fontSize.value, showMessageMeta.value);
 let blkSum = new Float64Array(32); // 每块的高度和（与 heightAt 严格一致）
 let blkMeasured = new Uint32Array(32); // 每块中“已测量”的行数（用于估计值调整）
 // 行高样本环，估计值取**中位数**：不用均值——像“一次发 3000 行”生成的巨型 TX 行这种离群值
@@ -244,6 +301,20 @@ const setHeight = (i: number, value: number) => {
   return true;
 };
 
+// 就地增长的行（半行兜底后数据继续到达）：内容变长 → 之前实测的行高作废。
+// 把它退回"未测量"状态，下一次 measureRows 会按新内容重测并修正占位高度；
+// 已经滚过去的行不在这里处理（未渲染就不占内存，滚回来时本来就会重测）。
+const invalidateRowHeight = (row: SessionMessage) => {
+  const i = visibleRows.value.indexOf(row);
+  if (i < 0 || !hArr[i]) return;
+  const b = i >> 7;
+  blkSum[b] -= hArr[i] - estH;
+  treeAdd(b, estH - hArr[i]);
+  blkMeasured[b] -= 1;
+  hArr[i] = 0;
+  version.value++;
+};
+
 // ---------- 视口与窗口 ----------
 const flowEl = ref<HTMLElement | null>(null);
 const windowEl = ref<HTMLElement | null>(null);
@@ -288,13 +359,22 @@ const measureRows = () => {
   const rebalanced = rebalanceEstimate();
   if (!changed && !rebalanced) return;
   version.value++;
-  if (wasAtBottom) {
+  // 高度修正要等 DOM 按新的占位高度重排后才生效：此刻读到的 scrollHeight 还是旧值。
+  // 推迟到下一帧再贴底/刷新按钮状态——否则「↓ 最新」会按旧几何滞留
+  //（内容已不足一屏、滚动条已消失，按钮却还在）。
+  void nextTick(() => {
     const cur = flowEl.value;
-    if (cur && cur.scrollHeight - cur.scrollTop - cur.clientHeight > 2) {
-      cur.scrollTop = cur.scrollHeight;
-      updateScrollState();
+    if (!cur) return;
+    // 正在跟住某条增长行：测量改变了前面行的占位高度，行位置随之漂移，重新贴它
+    if (stickingRow && props.autoScroll && !followPaused) {
+      stickToRow(stickingRow);
+      return;
     }
-  }
+    if (wasAtBottom && cur.scrollHeight - cur.scrollTop - cur.clientHeight > 2) {
+      setScrollTop(cur, cur.scrollHeight);
+    }
+    updateScrollState();
+  });
 };
 
 // ---------- 滚动 / 跟随 ----------
@@ -342,6 +422,7 @@ const onScroll = () => {
 const stickToBottom = (force = false) => {
   const el = flowEl.value;
   if (!el) return;
+  stickingRow = undefined; // 新行追加/回底：结束对增长行的跟随，回到贴列表底部
   const keepGoing = () => force || (props.autoScroll && !followPaused);
   setScrollTop(el, el.scrollHeight);
   updateScrollState();
@@ -355,6 +436,59 @@ const stickToBottom = (force = false) => {
     if (cur.scrollHeight - cur.scrollTop - cur.clientHeight > 2 && tries < 3) {
       tries += 1;
       setScrollTop(cur, cur.scrollHeight);
+      updateScrollState();
+      queueMeasure();
+      requestAnimationFrame(again);
+    }
+  };
+  requestAnimationFrame(again);
+};
+
+// 跟随一条"正在增长"的消息（半行兜底后就地补齐）：
+// 它可能在列表中部（首次兜底入库时 TX 还没发完），贴列表底部会让它在视口外"消失"。
+// 目标是让该行的**底边**贴住视口底边：行比视口矮时整行可见，比视口高时看到它的最新一截。
+// 位置用 DOM 实测（行已渲染在窗口层里）：补齐后该行的高度索引已被退回估计值，
+// 按 prefixTo/heightAt 算会偏低几十像素；getBoundingClientRect 是渲染后的真实值。
+const stickToRow = (row: SessionMessage) => {
+  const el = flowEl.value;
+  const wrap = windowEl.value;
+  if (!el || !wrap) return;
+  if (!(props.autoScroll && !followPaused)) return;
+  const i = visibleRows.value.indexOf(row);
+  if (i < 0) {
+    // 不在本列表（已清空/裁剪/切换会话）：结束跟随，交给普通贴底
+    if (stickingRow === row) stickingRow = undefined;
+    return;
+  }
+  stickingRow = row;
+  stickingRowAt = performance.now();
+  // 行可能不在当前窗口切片里（被后面的 TX 挤出视口）：先把窗口滚到包含它的位置。
+  // 按消息 id 找 DOM 节点（而不是按索引）：range 已重算而 DOM 未同步时，索引会指到别的行。
+  const target = () => {
+    const node = wrap.querySelector<HTMLElement>(`.flow-line[data-id="${CSS.escape(row.id)}"]`);
+    if (!node) return prefixTo(i) + estH - el.clientHeight; // 未渲染：按索引估算，渲染后再校正
+    const fr = el.getBoundingClientRect();
+    const nr = node.getBoundingClientRect();
+    // getBoundingClientRect 是视觉像素（含根节点 zoom），scrollTop/clientHeight 是布局像素：
+    // 用根节点的 zoom 折回布局像素（App.vue 写在 style 上的那个值，精确；computed 值在部分引擎会被序列化）。
+    // 不能拿 rect.width/clientWidth 反推——zoom 下边框是亚像素
+    //（1px 边框视觉宽 0.78px、clientLeft 却取整为 1），反推会偏 3%，300px 处就差十几像素。
+    const scale = parseFloat(document.documentElement.style.zoom) || 1;
+    const rowBottom = (nr.bottom - fr.top) / scale - el.clientTop; // 行底边相对 padding edge 的布局像素
+    return Math.max(0, Math.min(rowBottom + el.scrollTop - el.clientHeight, el.scrollHeight - el.clientHeight));
+  };
+  setScrollTop(el, target());
+  updateScrollState();
+  queueMeasure();
+  let tries = 0;
+  const again = () => {
+    const cur = flowEl.value;
+    if (!cur || !(props.autoScroll && !followPaused)) return;
+    const want = target();
+    // 测量会让行高/前缀和变化：目标位置随之修正，直到稳定（最多 4 帧）
+    if (Math.abs(cur.scrollTop - want) > 2 && tries < 4) {
+      tries += 1;
+      setScrollTop(cur, want);
       updateScrollState();
       queueMeasure();
       requestAnimationFrame(again);
@@ -395,10 +529,19 @@ watch(
   () => {
     const el = flowEl.value;
     if (!el) return;
-    // 跟随时贴底并在测量后校正；非跟随（或用户已上翻暂停）时也要刷新按钮状态，
-    // 否则内容增长后「↓ 最新」不会出现，用户无从得知下面还有新数据
-    if (props.autoScroll && !followPaused) stickToBottom();
-    else updateScrollState();
+    // 跟随时贴底并在测量后校正；非跟随（或用户已上翻暂停）时也要测量新行并刷新按钮状态——
+    // 否则内容增长后「↓ 最新」不会出现，且首批渲染的行永远停在估计高度
+    //（自动滚动默认关闭，这正是每个新建会话的初始路径）。
+    // 正在跟住增长行时贴它而不是贴列表底部：两者会互相拉扯（贴底把行推出视口、贴行又拉回），
+    // 表现为 scrollTop 每帧在两个值之间振荡（实测 145 ↔ 160）。
+    // 只在增长行"仍在增长"时跟它（500ms 内有补齐）：它停了之后来的新行才是"正在发生的事"。
+    if (props.autoScroll && !followPaused) {
+      if (stickingRow && performance.now() - stickingRowAt < 500) stickToRow(stickingRow);
+      else stickToBottom();
+    } else {
+      updateScrollState();
+      queueMeasure();
+    }
   },
   { flush: 'post' }
 );
@@ -452,12 +595,17 @@ onMounted(() => {
     lastWidth = el.clientWidth;
     resizeObserver = new ResizeObserver(() => {
       viewH.value = el.clientHeight;
+      // 视口变化不是用户滚动：标记为"程序化窗口期"，否则视口缩小让内容从"不溢出"变"溢出"、
+      // scrollTop 仍为 0 时会被 updateScrollState 误判为"用户上翻"而永久暂停跟随
+      selfScrollUntil = performance.now() + 120;
       updateScrollState();
       if (el.clientWidth !== lastWidth) {
         lastWidth = el.clientWidth;
-        invalidateHeights();
+        invalidateHeights(); // 内部会在 nextTick 后重测并贴底
       } else {
         queueMeasure();
+        // 跟随中：仅高度变化时也要重新贴底（视口缩小会把底部内容挤出可视区）
+        if (props.autoScroll && !followPaused) void nextTick(() => stickToBottom());
       }
     });
     resizeObserver.observe(el);
@@ -601,8 +749,3 @@ onActivated(() => {
   color: #6f737a;
 }
 </style>
-
-
-
-
-

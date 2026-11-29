@@ -4,6 +4,8 @@ import type { SessionMessage } from '../types';
 // 虚拟滚动窗口行渲染：父组件只传入当前视口附近的行切片。
 // 行的显示数据（hexText / logSeg / snap）全部在入库时算好，这里只做读取；
 // 行内容不再变化，稳定 key + v-memo 可让旧行直接跳过 patch。
+// 例外：设备不发换行时，半行兜底入库的那条消息会随数据继续到达而就地补齐（version 递增），
+// v-memo 必须把 version 纳入依赖，否则该行永远停在兜底时的内容。
 defineProps<{
   rows: SessionMessage[];
   hideMeta: boolean;
@@ -19,9 +21,10 @@ const showDirTag = (m: SessionMessage) =>
     <div
       v-for="message in rows"
       :key="message.id"
-      v-memo="[message.id]"
+      v-memo="[message.id, message.version]"
       class="flow-line"
       :class="message.direction.toLowerCase()"
+      :data-id="message.id"
     >
       <div class="flow-meta">
         <span v-if="message.time" class="flow-time">{{ message.time }}</span>

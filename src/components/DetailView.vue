@@ -137,6 +137,7 @@ const onResizeHandleDown = (e: PointerEvent) => {
       <div class="work-panel">
         <div class="work-main">
           <MessageFlow
+            :session-id="activeSession.id"
             :messages="activeSession.messages"
             :auto-scroll="activeSession.autoScroll ?? false"
             @follow="activeSession.autoScroll = true"
@@ -405,8 +406,10 @@ const onResizeHandleDown = (e: PointerEvent) => {
   gap: 0;
 }
 
-/* 工具带：自动滚动/自动换行/自动发送/HEX/导出/清空/拓展命令开关 */
+/* 工具带：自动滚动/自动换行/自动发送/HEX/导出/清空/拓展命令开关
+   （position:relative 让顶部拖拽热区可以绝对定位在虚线上） */
 .panel-toolbar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -476,20 +479,17 @@ const onResizeHandleDown = (e: PointerEvent) => {
   flex-shrink: 1;
 }
 
-/* 工具带顶部拖拽热区：透明覆盖在虚线上，按住上下拖调整发送框高度 */
+/* 工具带顶部拖拽热区：透明覆盖在虚线上，按住上下拖调整发送框高度。
+   8px 布局像素：zoom 0.85（最小窗口）下视觉 6.8px 仍可点中；原 4px 缩到 3.4px 几乎点不到。
+   上方 6px 落在接收框底部内边距里（8px），不压按钮（按钮顶距虚线 ≥2px）。 */
 .toolbar-drag {
   position: absolute;
-  top: -3px;
+  top: -6px;
   left: 0;
   right: 0;
-  /* 只覆盖虚线上方 3px + 1px 边框，不再压住按钮顶部（padding-top 仅 2px） */
-  height: 4px;
+  height: 8px;
   cursor: ns-resize;
   z-index: 3;
-}
-
-.panel-toolbar {
-  position: relative;
 }
 
 .toolbar-end {

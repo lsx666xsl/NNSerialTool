@@ -267,7 +267,8 @@ onUnmounted(() => document.removeEventListener('click', onDocClick));
 }
 
 .theme-dark .settings-label {
-  color: #7c828c;
+  /* 与其它深色标签同色（#9da0a8，对比度 ≈6.3）；原 #7c828c 在 #33353a 上仅 3.17，低于 AA */
+  color: #9da0a8;
 }
 
 .theme-dark .mode-row button {

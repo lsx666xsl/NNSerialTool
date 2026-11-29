@@ -162,8 +162,12 @@ body,
   display: flex;
 }
 
+/* 侧栏宽度按窗口比例取值（25%，260~420px 钳制）：
+   与右侧主区（flex: 1 吃剩余宽度）保持恒定比例，缩放窗口时左右两栏同比变化，
+   不再出现"侧栏固定 320px、只有主区变宽/变窄"的不等比观感。
+   基准 1280 宽下 25% = 320px，与原固定值一致；窗口极窄/极宽时由钳制保护可读性。 */
 .sidebar {
-  width: 320px;
+  flex: 0 0 clamp(260px, 25%, 420px);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -172,9 +176,6 @@ body,
   overflow: hidden;
 }
 
-/* 折叠手柄：与面板同色系的圆角长条，位于侧栏与主区间隙正中——
-   侧栏内边距 16px 由负左边距收紧到 8px，右侧 margin 8px 补齐，两侧等宽且紧凑；
-   纵向与侧栏两面板整体等长（上下 16px 对齐面板边缘） */
 /* 折叠手柄：底色与「新建连接会话/连接列表」面板同色同边框，中性灰符号；
    悬停才点亮主题蓝。折叠态为抽屉拉手（贴平左缘、右端半圆弧） */
 .sidebar-handle {
@@ -354,7 +355,6 @@ button:active:not(:disabled) {
 /* 悬停上浮反馈仅作用于明确的动作按钮；
    图标/开关/内嵌箭头（addr-arrow、mini-toggle、x-btn、status-dot 等）一律不做位移 */
 .primary-btn:hover:not(:disabled),
-.danger-btn:hover:not(:disabled),
 .ghost-btn:hover:not(:disabled) {
   transform: translateY(-1px);
 }
@@ -378,19 +378,8 @@ button:disabled {
   background: linear-gradient(180deg, #3563c2, #2f58b4);
 }
 
-.danger-btn {
-  background: linear-gradient(180deg, #d4534f, #c74541);
-  color: #ffffff;
-  box-shadow: 0 4px 12px rgba(212, 83, 79, 0.22);
-}
-
-.danger-btn:hover {
-  background: linear-gradient(180deg, #c74541, #b93b37);
-}
-
 .primary-btn:active:not(:disabled),
 .ghost-btn:active:not(:disabled),
-.danger-btn:active:not(:disabled),
 .tb-toggle:active:not(:disabled),
 .mini-toggle:active:not(:disabled) {
   transform: translateY(-1px) scale(0.96);
@@ -555,8 +544,9 @@ textarea::placeholder {
 }
 
 /* ============ 窄窗口降级 ============ */
-/* 双栏容器是 .app-body（row），窗口最小 720px 时双栏本身放得下：
-   侧栏固定 360px，主区靠 min-width:0 收缩，各面板控件可换行/截断。
+/* 双栏容器是 .app-body（row），窗口最小 720px（此时根 zoom 0.85、布局视口 ≈847px）时双栏放得下：
+    侧栏 clamp(260px, 25%, 420px)，主区靠 min-width:0 收缩，各面板控件可换行/截断。
+    下面的媒体查询按**布局 px** 判定（zoom 后的坐标），实际只在接近最小窗口时触发。
    旧版"≤1100px 单列堆叠"是标题栏重构前的结构（sidebar 直接挂在 .workspace 下），
    重构后它在 row 容器里给侧栏和主区同时塞 100% 宽，把主区挤成一条缝，
    这就是窗口一小于 1100px 就出现横向滚动条的根源，已移除。 */

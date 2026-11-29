@@ -56,6 +56,7 @@ const isLooping = (session: import('../types').ConnectionSession) =>
           ></button>
         </div>
         <MessageFlow
+          :session-id="session.id"
           :messages="session.messages"
           :auto-scroll="session.autoScroll ?? false"
           @follow="session.autoScroll = true"
@@ -195,9 +196,10 @@ const isLooping = (session: import('../types').ConnectionSession) =>
   grid-auto-rows: minmax(280px, 1fr);
 }
 
-/* 窄窗口（≤1100px，含默认 800x600）：两列各剩 300px 出头没法看，
-   改为纵向堆叠，卡片占满整行，网格自身纵向滚动 */
-@media (max-width: 1100px) {
+/* 窄窗口降级为纵向堆叠，卡片占满整行，网格自身纵向滚动。
+   断点按**布局 px** 判定（zoom 后的坐标）：窗口 1100 宽时 zoom≈0.86、布局宽 1280，两列各 600px 其实并不窄；
+   真正需要堆叠的是布局宽 < 900（两列各 < 420px 放不下工具带）的情况。 */
+@media (max-width: 900px) {
   .split-grid.count-2,
   .split-grid.count-3,
   .split-grid.count-4 {
