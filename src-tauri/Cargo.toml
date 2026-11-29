@@ -1,6 +1,6 @@
 [package]
 name = "serialtool"
-version = "0.8.0"
+version = "0.8.1"
 default-run = "serialtool"
 description = "NNSerialTool——串口/TCP/UDP 多会话调试与联调工具"
 authors = ["NNSerialTool"]
@@ -26,7 +26,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2" # 原生目录/文件选择对话框（设置里选择日志导出路径）
-tauri-plugin-updater = "2" # 应用内原地更新（下载+静默安装+签名校验）
+tauri-plugin-updater = { version = "2", features = ["system-proxy"] } # 原地更新（下载+静默安装+签名校验）；system-proxy 让 reqwest 读系统代理设置（否则国内直连 GitHub 极慢/超时）
 tauri-plugin-process = "2" # 更新安装后自动重启
 serialport = "4.9.0"
 serde = "1.0.228"

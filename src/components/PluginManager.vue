@@ -94,8 +94,8 @@ const loadMarket = async () => {
     marketEntries.value = index.plugins;
     if (index.plugins.length === 0) marketError.value = '市场暂无上架插件';
   } catch (e) {
+    // 刷新失败时保留上一次的列表（只显示错误提示）：清空会让用户误以为插件已下架
     marketError.value = errMsg(e);
-    marketEntries.value = [];
   } finally {
     marketLoading.value = false;
   }
@@ -138,8 +138,11 @@ const onMaskClick = (e: MouseEvent) => {
   if (e.target === e.currentTarget) emit('close');
 };
 
+// 切到「插件市场」页就重拉索引：索引只有 1KB，成本可忽略。
+// 之前只在列表为空时加载——用户打开过一次市场后，即使作者发了新版也不会再拉，
+// 表现为「插件永远显示已安装、看不到更新」（实测：av-inspect 1.3.0 发布后 1.2.1 仍显示已安装）。
 watch(tab, (t) => {
-  if (t === 'market' && !marketLoading.value && marketEntries.value.length === 0 && !marketError.value) {
+  if (t === 'market' && !marketLoading.value) {
     void loadMarket();
   }
 });
