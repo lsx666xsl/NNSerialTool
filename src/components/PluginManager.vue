@@ -294,7 +294,9 @@ onUnmounted(() => {
   width: 560px;
   max-width: calc(100vw - 48px);
   max-height: calc(100vh - 96px);
-  overflow: auto;
+  /* 内部区域滚动（列表自己滚），标题/页签/底部提示常驻可见：
+     整卡滚动时脚注会被推到可视区外，安全提示形同消失 */
+  overflow: hidden;
   padding: 18px 20px;
   display: flex;
   flex-direction: column;
@@ -364,7 +366,14 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-height: 120px;
+  /* 列表自己是滚动容器：占据标题与脚注之间的剩余高度，内容超出时内部滚动。
+     min-height:0 必须写——flex 子项默认 min-height:auto 会撑破容器（那样卡片会溢出压住 .pm-note，
+     实测重叠 16px、两段文字互相透出，这正是此前「提示小字被卡片盖住」的根因）。 */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  /* 给滚动条留出与卡片边框的间距，避免滑块贴着内容 */
+  padding-right: 4px;
 }
 
 .pm-item {
@@ -534,13 +543,18 @@ onUnmounted(() => {
   color: #8a9099;
   text-align: center;
   padding: 12px 0;
+  flex-shrink: 0;
 }
 
 .pm-note {
   margin: 0;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: 12px;
+  line-height: 1.7;
   color: #8a9099;
+  padding: 12px 0 0;
+  /* 同上：不可压缩，且用上边框与列表区分开，读起来是"面板脚注"而不是某张卡片的一部分 */
+  flex-shrink: 0;
+  border-top: 1px solid rgba(23, 26, 33, 0.1);
 }
 
 /* 深色主题 */
@@ -616,5 +630,6 @@ onUnmounted(() => {
 
 .pm-card.theme-dark .pm-note {
   color: #7c828c;
+  border-top-color: rgba(255, 255, 255, 0.1);
 }
 </style>
