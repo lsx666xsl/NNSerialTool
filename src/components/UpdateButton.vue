@@ -104,15 +104,24 @@ const doUpdate = async () => {
   if (isInstalling.value) return;
   // 捕获本次操作用的实例：后续 download/install 全用它，
   // 避免下载过程中定时检查替换 store 实例导致"安装的是另一个对象"
-  const u = inplaceUpdate.value;
+  let u = inplaceUpdate.value;
   if (!u) {
-    // 浏览器调试环境回退：打开 Release 下载页
-    try {
-      await openReleasePage(`https://github.com/lsx666xsl/NNSerialTool/releases/latest`);
-    } catch {
-      /* 打开浏览器失败忽略 */
+    // 没有原地更新实例：多数是上一轮 check() 遇到瞬时网络/代理故障而降级到了 API 模式。
+    // 先当场重试一次原地检测——成功就照常自动下载安装，失败才回退打开下载页，
+    // 避免用户因为一次握手失败被迫手动下载安装包。
+    errMsg.value = '正在重新连接更新服务…';
+    await runUpdateCheck().catch(() => {});
+    u = inplaceUpdate.value;
+    if (!u) {
+      errMsg.value = '更新服务暂时不可用，已打开下载页；也可稍后回来重试自动更新';
+      try {
+        await openReleasePage(`https://github.com/lsx666xsl/NNSerialTool/releases/latest`);
+      } catch {
+        /* 打开浏览器失败忽略 */
+      }
+      return;
     }
-    return;
+    errMsg.value = '';
   }
   errMsg.value = '';
   cancelled = false;
@@ -233,10 +242,14 @@ const notifyCancelled = () => {
         </div>
         <p v-if="errMsg" class="up-card-err">{{ errMsg }}</p>
         <button v-if="phase === 'idle'" class="up-card-btn" @click="doUpdate">
-          {{ inplaceUpdate ? '更新' : '打开下载页' }}
+          {{ inplaceUpdate ? '更新' : '重试并更新' }}
         </button>
         <p class="up-card-note">
-          {{ phase === 'download' ? '下载中请保持软件开启；点击右上角 × 可取消并清理已下载内容。' : inplaceUpdate ? '点击「更新」将自动下载并静默安装，完成后软件自动重启进入新版本。' : '点击「打开下载页」前往手动下载安装。' }}
+          {{ phase === 'download'
+            ? '下载中请保持软件开启；点击右上角 × 可取消并清理已下载内容。'
+            : inplaceUpdate
+              ? '点击「更新」将自动下载并静默安装，完成后软件自动重启进入新版本。'
+              : '更新服务上次连接失败（网络抖动）。点击会重新尝试自动更新；若仍失败会打开下载页。' }}
         </p>
       </div>
     </div>

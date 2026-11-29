@@ -69,13 +69,45 @@ export const openDetailCard = () => {
 // 启动即查一次 + 每 4 小时复查：只更新内部状态（标题栏绿色「更新」徽标随之出现/消失），
 // 不弹任何卡片或提示——详细内容用户主动点徽标/手动检查时才展示。
 let periodicTimer: ReturnType<typeof setInterval> | undefined;
+// 降级重试定时器：一次失败/降级不该让用户等 4 小时（期间只能手动下载）
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+const DEGRADED_RETRY_MS = 10 * 60 * 1000;
+
+const clearRetryTimer = () => {
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+  }
+};
+
+// 本轮检测"降级"了（网络失败，或拿到了版本号但原地更新实例缺失 → 只能手动下载）时，
+// 10 分钟后再试一次；一旦原地更新实例拿到就停。
+const scheduleDegradedRetry = (result: UpdateCheckResult) => {
+  const degraded = result === 'error' || (!inplaceUpdate.value && !!apiInfo.value?.hasUpdate);
+  if (!degraded) {
+    clearRetryTimer();
+    return;
+  }
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = undefined;
+    if (updateBusy.value) return;
+    void runUpdateCheck()
+      .catch(() => {})
+      .finally(() => scheduleDegradedRetry(inplaceUpdate.value ? 'update' : 'error'));
+  }, DEGRADED_RETRY_MS);
+};
 
 export const startPeriodicUpdateCheck = () => {
-  void runUpdateCheck().catch(() => {});
+  void runUpdateCheck()
+    .then(scheduleDegradedRetry)
+    .catch(() => {});
   periodicTimer ??= setInterval(() => {
     // 正在检测或下载/安装中：跳过本轮，避免并发请求与实例被替换
     if (updateBusy.value) return;
-    void runUpdateCheck().catch(() => {});
+    void runUpdateCheck()
+      .then(scheduleDegradedRetry)
+      .catch(() => {});
   }, 4 * 60 * 60 * 1000);
 };
 
@@ -84,6 +116,7 @@ export const stopPeriodicUpdateCheck = () => {
     clearInterval(periodicTimer);
     periodicTimer = undefined;
   }
+  clearRetryTimer();
 };
 
 // 执行一次检测：桌面优先 updater 插件（原地更新），失败回退 GitHub API。
@@ -100,7 +133,20 @@ const doUpdateCheck = async (): Promise<UpdateCheckResult> => {
   checking.value = true;
   try {
     try {
-      const update = (await check()) ?? null;
+      // 原地更新检测（Rust 侧，走系统代理）：失败立即重试一次。
+      // 代理链路偶发抖动很常见（一次 TLS 握手失败就整轮失败），
+      // 不重试会直接降级到 GitHub API 模式——用户只能看到「打开下载页」，被迫手动下载。
+      let update: Update | null = null;
+      let rpcFailed = false;
+      try {
+        update = await check();
+      } catch {
+        try {
+          update = await check();
+        } catch {
+          rpcFailed = true;
+        }
+      }
       // 替换实例前释放旧实例：Update 背后是 Rust 侧资源句柄，不能只丢引用。
       // 下载/安装进行中时不动旧实例——UpdateButton 已捕获局部引用，立即 close 会中断下载。
       const stale = inplaceUpdate.value;
@@ -110,6 +156,7 @@ const doUpdateCheck = async (): Promise<UpdateCheckResult> => {
         lastCheckText.value = `已检测到新版本 v${update.version}`;
         return 'update';
       }
+      if (rpcFailed) lastCheckText.value = '原地更新检测失败，已改用备用接口';
     } catch {
       /* 浏览器调试环境 / 插件不可用 → 走 GitHub API 回退 */
     }
