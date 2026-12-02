@@ -4,7 +4,7 @@
 //   - 零 Tauri 依赖的独立小二进制（不复用 GUI 的 lib，避免拖入整个 Tauri 运行时）
 //   - 数据走 stdout（行缓冲、无 ANSI 花哨字符），状态/错误走 stderr——AI 只管读 stdout
 //   - 退出码规范：0 成功 / 2 参数错误 / 3 端口或连接打开失败
-//   - Windows 串口独占：GUI 占用同一端口时本工具打不开（报错提示），反之亦然
+//   - Windows 串口独占：GUI 占用同一端口时本工具打不开，报错会点名占用进程（PID），反之亦然
 //   - 日志落盘：默认写入 exe 同级 NNlog/ 目录（自动创建），--out 可指定文件路径；
 //     写入内容与 stdout 完全一致（解码后的行），便于事后 tail/检索
 //
@@ -30,6 +30,10 @@ use std::net::{TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::PathBuf;
 use chrono::Local;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+// 串口占用者排查：与 GUI 共用同一份源码（该模块只依赖 windows-sys，不拖 Tauri 依赖）
+#[path = "../win_holders.rs"]
+mod win_holders;
 
 const EXIT_OK: i32 = 0;
 const EXIT_ARGS: i32 = 2;
@@ -662,7 +666,7 @@ fn cmd_examples() -> i32 {
 
 提示:
   - 默认每行带 [YYYY-MM-DD HH:mm:ss] 本地时间戳；--no-timestamp 关闭（CSV/AI 管道建议）
-  - 串口被 GUI 占用时 nn 会打开失败：先在 NNSerialTool 里断开该端口
+  - 串口被占用时 nn 会打开失败并点名占用进程（如 NNSerialTool.exe (PID 4512)）：先在那程序里断开
   - 数据只写 stdout；状态/丢帧统计在 stderr，重定向时只取 stdout 即为纯数据"
     );
     EXIT_OK
@@ -782,12 +786,10 @@ fn open_serial(o: &Opts) -> Result<Box<dyn serialport::SerialPort>, (String, i32
     serialport::new(&o.port, o.baud)
         .timeout(Duration::from_millis(100))
         .open()
+        // 失败时排查占用者：Windows 串口独占，直接说清"被哪个进程占着"比"拒绝访问"有用
         .map_err(|e| {
             (
-                format!(
-                    "打开 {} 失败: {}（若被 GUI 占用请先在界面关闭连接）",
-                    o.port, e
-                ),
+                win_holders::explain_open_failure(&o.port, &e.to_string()),
                 EXIT_OPEN,
             )
         })
@@ -837,7 +839,11 @@ fn cmd_log(args: &[String]) -> i32 {
                 if e.kind() == io::ErrorKind::TimedOut || e.kind() == io::ErrorKind::WouldBlock => {
             }
             Err(e) => {
-                eprintln!("[nn] 读取错误: {}", e);
+                // 监控中途读失败：设备掉线/被拔出/驱动报错，不做自动重连（重新插拔后由用户手动再起）
+                eprintln!(
+                    "[nn] 读取错误: {}（设备可能已掉线或被拔出，重新插拔后重新运行本命令）",
+                    e
+                );
                 return EXIT_OPEN;
             }
         }

@@ -123,6 +123,32 @@ fn emit_serial_data(app_handle: &AppHandle, port_name: &str, data: Vec<u8>) {
 }
 
 /*
+*   描述：把某个端口的登记从状态表里摘掉（读线程致命退出时由后端自己收尾）
+*   说明：只摘 stop_flag 指针相同的那一条——与 serial_close / 重新打开并发时不会误删新连接。
+*         摘表只是丢掉状态表里的 Arc，句柄（Box<dyn SerialPort>）仍由读线程自己持有，
+*         线程退出时随之 drop，因此这里绝不能在读线程里 join 自己。
+*   返回：是否真的摘掉了登记
+*/
+fn detach_port(state: &SharedState, port: &str, stop_flag: &Arc<AtomicBool>) -> bool {
+    let Ok(mut guard) = state.lock() else {
+        return false;
+    };
+    let same = guard
+        .ports
+        .get(port)
+        .is_some_and(|handle| Arc::ptr_eq(&handle.stop_flag, stop_flag));
+    if !same {
+        return false;
+    }
+    guard.ports.remove(port);
+    // 端口没了，自动发送任务也必须停——否则它每轮都拿不到写目标，空转到用户手动关开关
+    if let Some(task) = guard.auto_sends.remove(port) {
+        task.store(true, Ordering::SeqCst);
+    }
+    true
+}
+
+/*
 *   描述：读取串口数据（独立 OS 线程，抢占式调度，不占主线程）
 *   说明：线程直接阻塞在 read 上由内核唤醒——旧实现用 bytes_to_read() + sleep(5ms) 轮询，
 *         空档期必须等整轮睡眠结束才发现数据（Windows 定时器粒度下实测每条白等 2.5~15ms），
@@ -137,6 +163,7 @@ fn serial_read_thread(
     port: Arc<Mutex<Box<dyn SerialPort>>>,
     stop_flag: Arc<AtomicBool>,
     app_handle: AppHandle,
+    state: SharedState,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
         let mut rbuf = [0u8; 4096];
@@ -226,6 +253,11 @@ fn serial_read_thread(
         }
         // 所有退出路径统一派发尾批：正常停止、锁中毒、EOF、致命错误都不会漏掉最后一批
         emit_serial_data(&app_handle, &port_name, std::mem::take(&mut pending));
+        // 断线（EOF/驱动错误/锁中毒）时由后端自己摘表：以前只发 serial-disconnect、
+        // 靠前端收到事件后再 invoke serial_close 才释放句柄——前端漏接（页面重载、
+        // 事件丢失）就会一直攥着端口：别人打开报"拒绝访问"，自己重连报"已打开"。
+        // 正常关闭路径表项已被 serial_close 摘走，这里按 stop_flag 指针校验，不会误删。
+        detach_port(&state, &port_name, &stop_flag);
     })
 }
 
@@ -313,7 +345,9 @@ fn open_serial_port(
             _ => StopBits::One,
         })
         .open()
-        .map_err(|e| format!("打开串口失败: {}", e))
+        // Windows 串口是独占打开：失败最常见的原因是端口已被别的句柄占用。
+        // 这里顺带排查占用者，把"拒绝访问"变成"被 xxx.exe (PID n) 占用"。
+        .map_err(|e| crate::win_holders::explain_open_failure(port, &e.to_string()))
 }
 
 /*
@@ -402,8 +436,15 @@ pub async fn serial_open(
         // ① 加锁查重并占位：锁只用来登记，查完立刻放
         {
             let mut guard = state.lock().map_err(|e| e.to_string())?;
-            if guard.ports.contains_key(&port) || guard.opening.contains(&port) {
-                return Err(format!("串口 {} 已打开", port));
+            // 本应用内已连着的端口：先断开再说，"拒绝访问"与"已打开"两种说法容易混
+            if guard.ports.contains_key(&port) {
+                return Err(format!(
+                    "串口 {} 已在当前应用中连接，请先断开该会话后重试",
+                    port
+                ));
+            }
+            if guard.opening.contains(&port) {
+                return Err(format!("串口 {} 正在打开中，请稍候再试", port));
             }
             guard.opening.insert(port.clone());
         }
@@ -437,8 +478,14 @@ pub async fn serial_open(
             );
         }
 
-        // ④ 启动后台读线程
-        let read_thread = serial_read_thread(port.clone(), port_arc, stop_arc.clone(), app_handle);
+        // ④ 启动后台读线程（把状态表交进去：断线时由线程自己摘表释放句柄）
+        let read_thread = serial_read_thread(
+            port.clone(),
+            port_arc,
+            stop_arc.clone(),
+            app_handle,
+            state.clone(),
+        );
         // 若端口在插入后、线程登记前被关闭：句柄已移出状态表，置停止标志让线程自然退出
         match state.lock() {
             Ok(mut guard) => match guard.ports.get_mut(&port) {
@@ -456,7 +503,9 @@ pub async fn serial_open(
 
 /*
 *   描述：关闭指定串口（async：close 涉及驱动交互）
-*   说明：锁内只摘除句柄与停止标志，锁外 join 读线程，保证串口句柄真正释放
+*   说明：锁内只摘除句柄与停止标志，锁外 join 读线程，保证串口句柄真正释放。
+*         幂等：端口已因断线被读线程摘表时再关一次不算失败——否则"断线事件 + 用户点断开"
+*         撞在一起会弹一条"关闭失败: 串口 X 未打开"，看起来像关不掉。
 */
 #[tauri::command]
 pub async fn serial_close(
@@ -467,17 +516,19 @@ pub async fn serial_close(
     tauri::async_runtime::spawn_blocking(move || {
         let (handle, auto_send) = {
             let mut guard = state.lock().map_err(|e| e.to_string())?;
-            let handle = guard
-                .ports
-                .remove(&port)
-                .ok_or(format!("串口 {} 未打开", port))?;
-            // 连接关闭时同步停止该端口的自动发送任务
-            (handle, guard.auto_sends.remove(&port))
+            (
+                guard.ports.remove(&port),
+                // 连接关闭时同步停止该端口的自动发送任务
+                guard.auto_sends.remove(&port),
+            )
         };
 
         if let Some(task) = auto_send {
             task.store(true, Ordering::SeqCst);
         }
+        let Some(handle) = handle else {
+            return Ok(format!("串口 {} 已关闭", port));
+        };
         handle.stop_flag.store(true, Ordering::SeqCst);
         // join 读线程：正常路径读超时约 3ms 后检查停止标志；并发长写仍可能占用串口锁，
         // 因此关闭等待同时受写超时（最长 5s）约束；join 后 Arc 归零，端口真正释放

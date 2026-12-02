@@ -5,6 +5,7 @@ mod files;
 mod fonts;
 mod net;
 mod serial;
+mod win_holders; // 串口占用者排查（Windows 句柄扫描；nn 通过 #[path] 共用同一份源码）
 
 use files::*;
 use fonts::*;

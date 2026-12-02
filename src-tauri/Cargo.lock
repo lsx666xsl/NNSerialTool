@@ -3501,7 +3501,7 @@ dependencies = [
 
 [[package]]
 name = "serialtool"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "chrono",
  "font-kit",
@@ -3517,6 +3517,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

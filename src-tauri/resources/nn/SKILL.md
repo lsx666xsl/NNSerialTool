@@ -35,6 +35,6 @@ description: NNSerialTool 命令行工具——读取串口/TCP/UDP 设备日志
 - 参数标记：`<必选>` 必须填写，`[可选]` 可省略；不确定时先跑 `nn examples` 或 `nn help <子命令>`
 - 时间戳：`--timestamp` 默认开启（本地时间 `YYYY-MM-DD HH:mm:ss`，带 `[]`）；`--no-timestamp` 关闭，适合 CSV/AI 管道
 - `-o/--out`：目录（已存在、以分隔符结尾、或无扩展名的不存在路径）→ 自动命名 `<端口>-<时间戳>.log`；带扩展名的文件路径 → 原样写入；两种都会自动创建缺失目录
-- Windows 串口独占：GUI 打开同一端口时 nn 打不开——先在界面断开连接
+- Windows 串口独占：GUI 打开同一端口时 nn 打不开，报错会点名占用进程（如 `NNSerialTool.exe (PID 4512)`）——先在那边断开连接
 - 数据只在 stdout；连接状态/丢帧统计在 stderr——重定向时只取 stdout 即为纯数据
 - 通道颜色/波形显示等界面功能在 NNSerialTool 主程序的波形视图中（市场插件）

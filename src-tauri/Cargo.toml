@@ -1,6 +1,6 @@
 [package]
 name = "serialtool"
-version = "0.8.4"
+version = "0.8.5"
 default-run = "serialtool"
 description = "NNSerialTool——串口/TCP/UDP 多会话调试与联调工具"
 authors = ["NNSerialTool"]
@@ -39,3 +39,16 @@ font-kit = "0.14" # 枚举 Windows 已安装字体（DirectWrite），设置字�
 # 这里与主程序 updater 保持同一套 rustls/ring 方案，provider 由 nn 在运行时安装。
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[target.'cfg(windows)'.dependencies]
+# 串口占用者排查（src/win_holders.rs）：系统句柄表快照 + 对象名查询必须走原生 FFI。
+# 只用到极少量符号，不会给 nn 可执行文件增重。
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_Storage_FileSystem",
+    "Win32_Devices_Communication",
+    "Wdk_Foundation",
+    "Wdk_System_SystemInformation",
+] }
+
