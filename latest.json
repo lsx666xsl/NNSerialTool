@@ -1,27 +1,27 @@
 {
-  "version": "0.8.4",
-  "notes": "【修复】\n- 修复「检查更新」失败一次就永久降级为手动下载：原地更新检测遇到网络/代理抖动时会立即自动重试一次（此前一次握手失败就切到备用接口，卡片只能给「打开下载页」）\n- 修复更新卡片在没有原地更新实例时直接跳下载页：现在按钮改为「重试并更新」，点击会当场重新尝试自动更新，仍失败才打开下载页\n【优化】\n- 更新检测降级后（网络失败或只能手动下载）10 分钟内自动再试一次，不必等满 4 小时\n",
-  "pub_date": "2026-11-29T14:26:09.847Z",
+  "version": "0.8.5",
+  "notes": "更新内容详见 RELEASE_NOTES.md 与更新日志卡片。",
+  "pub_date": "2026-12-02T15:58:47.397Z",
   "platforms": {
-    "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU29sdTNKbXJiK3dPVDBuK2QyMk92UTlYMDRaeFRpVmk1clE5UE0vNWlyUTRZRW9EWnZFNFhtSDEvWUw4L0VFQzdaYndKZCttQXJ1eGgyYzd2aVdSYXAvQXFrQTB5M0FzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTYyMjcyCWZpbGU6Tk5TZXJpYWxUb29sXzAuOC40X3g2NC1zZXR1cC5leGUKbWZra0N5R25ueGZPakt2TFJIKzMrdkl5M2FXUzJjM0FIbjV2MndKVng3bXQveUdaUEE4YnpDMlgrSFozSlJ5aWFYSERMZjlQQVpHUE42c0hyRzlaQ2c9PQo=",
-      "url": "https://github.com/lsx666xsl/NNSerialTool/releases/download/v0.8.4/NNSerialTool_0.8.4_x64-setup.exe"
-    },
-    "windows-x86_64-nsis": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU29sdTNKbXJiK3dPVDBuK2QyMk92UTlYMDRaeFRpVmk1clE5UE0vNWlyUTRZRW9EWnZFNFhtSDEvWUw4L0VFQzdaYndKZCttQXJ1eGgyYzd2aVdSYXAvQXFrQTB5M0FzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTYyMjcyCWZpbGU6Tk5TZXJpYWxUb29sXzAuOC40X3g2NC1zZXR1cC5leGUKbWZra0N5R25ueGZPakt2TFJIKzMrdkl5M2FXUzJjM0FIbjV2MndKVng3bXQveUdaUEE4YnpDMlgrSFozSlJ5aWFYSERMZjlQQVpHUE42c0hyRzlaQ2c9PQo=",
-      "url": "https://github.com/lsx666xsl/NNSerialTool/releases/download/v0.8.4/NNSerialTool_0.8.4_x64-setup.exe"
-    },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU29sdTNKbXJiKzN0SURCYTQzdnAxK1BRTGVQbURwUE5KSjFCNFBzdmZQMnoxdWh6WERoRlRmd3l2Q0E2ZHVsRHYvSnZ1UWoxWDhOQVRZdWIwMU8yeWFUbjMwVTRaWVFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTYyMzYyCWZpbGU6Tk5TZXJpYWxUb29sXzAuOC40X2FtZDY0LkFwcEltYWdlCkxTVEw0OXJreVhTc01DMDJmMWNJeENXWkJ1L0tVenVaSFpjS0J5VDFNUmF1OWRDZGNqT0lrcTZhU2Zhb0dUcFU0cUFLY3VsU0F3ci85RTl1MnRhY0JnPT0K",
-      "url": "https://github.com/lsx666xsl/NNSerialTool/releases/download/v0.8.4/NNSerialTool_0.8.4_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU29sdTNKbXJiKzFGR1A3T1lCNjNwU25JeVFjbFhMM2E5c0xMSmE3V2FxQU1wckhQaEZ5NWpPZzVEVndzVUJKVUtsMTUxQ2p0aTdTb1NMbUI4MDM4UEVpNFdzZjBKUVFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjI2ODcxCWZpbGU6Tk5TZXJpYWxUb29sXzAuOC41X2FtZDY0LkFwcEltYWdlCms5b3FFU29MOU8vdFJBL1ZuMTV3ZUhDcWlsMGhRdUREc04yN3k0VS9qWk9VL05KVVJ2bU03eHJjVThYc1M2M2dqekFWc0x4aWhOK2tXTmVubUhHeEJ3PT0K",
+      "url": "https://github.com/lsx666xsl/NNSerialTool/releases/download/v0.8.5/NNSerialTool_0.8.5_amd64.AppImage"
     },
     "linux-x86_64-appimage": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU29sdTNKbXJiKzN0SURCYTQzdnAxK1BRTGVQbURwUE5KSjFCNFBzdmZQMnoxdWh6WERoRlRmd3l2Q0E2ZHVsRHYvSnZ1UWoxWDhOQVRZdWIwMU8yeWFUbjMwVTRaWVFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTYyMzYyCWZpbGU6Tk5TZXJpYWxUb29sXzAuOC40X2FtZDY0LkFwcEltYWdlCkxTVEw0OXJreVhTc01DMDJmMWNJeENXWkJ1L0tVenVaSFpjS0J5VDFNUmF1OWRDZGNqT0lrcTZhU2Zhb0dUcFU0cUFLY3VsU0F3ci85RTl1MnRhY0JnPT0K",
-      "url": "https://github.com/lsx666xsl/NNSerialTool/releases/download/v0.8.4/NNSerialTool_0.8.4_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU29sdTNKbXJiKzFGR1A3T1lCNjNwU25JeVFjbFhMM2E5c0xMSmE3V2FxQU1wckhQaEZ5NWpPZzVEVndzVUJKVUtsMTUxQ2p0aTdTb1NMbUI4MDM4UEVpNFdzZjBKUVFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjI2ODcxCWZpbGU6Tk5TZXJpYWxUb29sXzAuOC41X2FtZDY0LkFwcEltYWdlCms5b3FFU29MOU8vdFJBL1ZuMTV3ZUhDcWlsMGhRdUREc04yN3k0VS9qWk9VL05KVVJ2bU03eHJjVThYc1M2M2dqekFWc0x4aWhOK2tXTmVubUhHeEJ3PT0K",
+      "url": "https://github.com/lsx666xsl/NNSerialTool/releases/download/v0.8.5/NNSerialTool_0.8.5_amd64.AppImage"
     },
     "linux-x86_64-deb": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU29sdTNKbXJiKzZwb2lRSlR6cStRNGJJam8wajdmNU9lcWxPUGNzVkRtNUZJZVcyTmFVZzZpa08xNGtZcS80WGZ3MGV0cjd6OGF0eE9vdEFMdlJBMGFWaXo3WGxSR3dzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTYyMzYyCWZpbGU6Tk5TZXJpYWxUb29sXzAuOC40X2FtZDY0LmRlYgpTZFowZGp4SmVveFBRVFdFTW50ZGd0cytveDhwN3ZGa0l5WnpOTlZGSjFTOVc0enRvNTFYNFludTVhUFZZLzVNMVJBekJGcUI0THFrVEpkMjF5cDNBQT09Cg==",
-      "url": "https://github.com/lsx666xsl/NNSerialTool/releases/download/v0.8.4/NNSerialTool_0.8.4_amd64.deb"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU29sdTNKbXJiKzBzUUMvVlJxU2hhRzRFdHArV09WNDdZTVVUSDJuOE9wQ2J3c0g5TU1nV2NLWm1yV0FPSHY2cENLQXN3STNmWHRYeGZuQkM0c29BWXJPNzhjOGJzNUFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjI2ODcxCWZpbGU6Tk5TZXJpYWxUb29sXzAuOC41X2FtZDY0LmRlYgpndDNXdUlsa0R0TkRYTlNWM202anFBdzNzTjNqU0RPZ3dVSDMvSHp5TnZwdTB5cjAxcUlzUmsveEhRNkxFNUJXbkx1aVM2cTlHcThFdW5QejNYbnNDZz09Cg==",
+      "url": "https://github.com/lsx666xsl/NNSerialTool/releases/download/v0.8.5/NNSerialTool_0.8.5_amd64.deb"
+    },
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU29sdTNKbXJiKzdneDgzYWVzVVFoRjRQUXRzU0ZRbng5VnlQQ011L2lxOWJGQmhiczhuYlVqVTRndXFIZk9JTGYraEdnREsyRzR2VHN5RXg0VS9UOHJXMGhuWlNIYkFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjI3MTI0CWZpbGU6Tk5TZXJpYWxUb29sXzAuOC41X3g2NC1zZXR1cC5leGUKRnhzL3lBMGFqNzlEcUhUUlVzaGN0a29KelN3TUFBNmt0SVFoYmw0UVNzaWRTYmxOZWg3aTg1ZDQ3QXpwdHkrcUJ0T1lPWVBBdGtPZUdwQkVkVnNVQ2c9PQo=",
+      "url": "https://github.com/lsx666xsl/NNSerialTool/releases/download/v0.8.5/NNSerialTool_0.8.5_x64-setup.exe"
+    },
+    "windows-x86_64-nsis": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU29sdTNKbXJiKzdneDgzYWVzVVFoRjRQUXRzU0ZRbng5VnlQQ011L2lxOWJGQmhiczhuYlVqVTRndXFIZk9JTGYraEdnREsyRzR2VHN5RXg0VS9UOHJXMGhuWlNIYkFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjI3MTI0CWZpbGU6Tk5TZXJpYWxUb29sXzAuOC41X3g2NC1zZXR1cC5leGUKRnhzL3lBMGFqNzlEcUhUUlVzaGN0a29KelN3TUFBNmt0SVFoYmw0UVNzaWRTYmxOZWg3aTg1ZDQ3QXpwdHkrcUJ0T1lPWVBBdGtPZUdwQkVkVnNVQ2c9PQo=",
+      "url": "https://github.com/lsx666xsl/NNSerialTool/releases/download/v0.8.5/NNSerialTool_0.8.5_x64-setup.exe"
     }
   }
 }
