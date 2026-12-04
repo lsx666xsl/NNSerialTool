@@ -49,12 +49,22 @@ const syncVisible = () => {
   }
   const rebuilt = all.length < syncedCount || (syncedCount > 0 && all[0]?.id !== syncedHead);
   if (rebuilt) {
+    // 裁剪最早的行（或切换会话）要整表重建：先记住正在看的那一行，重建后贴回原处，
+    // 否则 10 万行级别的裁剪会让视野一次跳走两万行（实测 scrollTop -820,000px）。
+    const anchor = captureViewAnchor();
+    const oldVisible = visibleRows.value;
     const next: SessionMessage[] = [];
     for (let i = 0; i < all.length; i++) if (!all[i].hidden) next.push(all[i]);
     syncedCount = all.length;
     syncedHead = all[0]?.id ?? '';
     visibleRows.value = next;
     rowsVersion.value++;
+    if (anchor) {
+      const oldIdx = indexOfId(oldVisible, anchor.id);
+      const newIdx = indexOfId(next, anchor.id);
+      if (oldIdx > 0 && newIdx >= 0) compensateRemovedRows(oldIdx - newIdx); // 旧索引仍在：先拉回锚点行
+      void nextTick(() => restoreViewAnchor(anchor)); // DOM 更新后按实测像素精修
+    }
     return;
   }
   if (all.length === syncedCount) {
@@ -162,6 +172,11 @@ const SAMPLE_MAX = 64;
 const sampleBuf = new Float64Array(SAMPLE_MAX);
 let sampleCount = 0;
 let samplePos = 0;
+// 每行最多贡献一个样本：就地增长的行（半行兜底 / 超长折行）每次补齐都会重测，
+// 若反复入样，样本环会被同一行越来越大的一串高度占满，中位数被拉着上涨 →
+// estH 一跳，所有未测量行的占位高度一起变，总高度瞬间涨几万像素（实测 3000 行时 +53,280px）。
+// 表现为"整片列表突然刷新 + 滚动位置跳走"，因此按行去重。
+let sampled = new Uint8Array(4096);
 let nRows = 0; // 已登记行数（与 visibleRows 对齐）
 let headId = ''; // 索引对应的首行 id：首行变了（裁剪/换会话）就整体重建
 let measureQueued = false; // 渲染后测量只排队一次，避免 watch 回调堆积
@@ -182,6 +197,9 @@ const ensureCap = (n: number) => {
   const nextM = new Uint32Array(Math.ceil(cap / BLOCK) + 1);
   nextM.set(blkMeasured);
   blkMeasured = nextM;
+  const nextS = new Uint8Array(cap);
+  nextS.set(sampled);
+  sampled = nextS;
 };
 
 const heightAt = (i: number) => hArr[i] || estH;
@@ -195,6 +213,7 @@ const syncIndex = () => {
     sampleCount = 0;
     samplePos = 0;
     blkMeasured.fill(0);
+    sampled.fill(0); // 行下标重排：样本去重标记随之作废（否则新行永不入样）
   }
   if (rows.length !== nRows) {
     ensureCap(rows.length);
@@ -291,9 +310,13 @@ const setHeight = (i: number, value: number) => {
   if (!hArr[i]) {
     // 第一次测到这一行：登记块内已测数，并把高度放进中位数样本环
     blkMeasured[b] += 1;
-    sampleBuf[samplePos] = value;
-    samplePos = (samplePos + 1) % SAMPLE_MAX;
-    if (sampleCount < SAMPLE_MAX) sampleCount += 1;
+    // 同一行只入样一次（见 sampled 注释）：否则就地增长的行会把中位数越拉越高
+    if (!sampled[i]) {
+      sampled[i] = 1;
+      sampleBuf[samplePos] = value;
+      samplePos = (samplePos + 1) % SAMPLE_MAX;
+      if (sampleCount < SAMPLE_MAX) sampleCount += 1;
+    }
   }
   hArr[i] = value;
   blkSum[b] += value - old;
@@ -321,6 +344,69 @@ const windowEl = ref<HTMLElement | null>(null);
 const scrollTop = ref(0);
 const viewH = ref(600);
 const version = ref(0); // 行数或行高变化后触发窗口重算
+
+// ---------- 阅读位置锚点 ----------
+// 整表重建（裁剪最早的行 / 切换会话）或高度整体失效（字号、标签、宽度变化）时，
+// 已测高度会被清空、总高度随之改变；scrollTop 数值不变但指向的内容变了，视野就会"跳走"。
+// 这里在结构变化前记住"视口顶部那一行 + 它距视口顶的偏移"，重建完再把它贴回原处。
+// 用 DOM 实测而不是高度索引：重建瞬间索引已经不可信。
+type ViewAnchor = { id: string; offset: number };
+
+function captureViewAnchor(): ViewAnchor | null {
+  const el = flowEl.value;
+  const wrap = windowEl.value;
+  if (!el || !wrap) return null;
+  const nodes = wrap.querySelectorAll<HTMLElement>('.flow-line');
+  if (!nodes.length) return null;
+  const fr = el.getBoundingClientRect();
+  const scale = parseFloat(document.documentElement.style.zoom) || 1;
+  const topEdge = fr.top + el.clientTop * scale;
+  for (const node of Array.from(nodes)) {
+    const rect = node.getBoundingClientRect();
+    if (rect.bottom <= topEdge) continue; // 完全在视口上方
+    const id = node.dataset.id;
+    if (!id) return null;
+    return { id, offset: (rect.top - fr.top) / scale - el.clientTop };
+  }
+  return null;
+}
+
+function restoreViewAnchor(anchor: ViewAnchor | null) {
+  if (!anchor) return;
+  const el = flowEl.value;
+  const wrap = windowEl.value;
+  if (!el || !wrap) return;
+  const node = wrap.querySelector<HTMLElement>(`.flow-line[data-id="${CSS.escape(anchor.id)}"]`);
+  if (!node) return; // 锚点行已不在窗口里（被裁掉或未渲染）：保持现状，不做猜测
+  const fr = el.getBoundingClientRect();
+  const scale = parseFloat(document.documentElement.style.zoom) || 1;
+  const rowTop = (node.getBoundingClientRect().top - fr.top) / scale - el.clientTop;
+  const delta = rowTop - anchor.offset;
+  if (Math.abs(delta) < 0.5) return;
+  selfScrollUntil = performance.now() + 120;
+  el.scrollTop += delta;
+  scrollTop.value = el.scrollTop;
+  version.value++; // 视口移动后重算窗口
+}
+
+// 结构重建前把 scrollTop 拉回"锚点行仍在原处"的位置：
+// 否则锚点行会随被裁掉的两万行一起移出渲染窗口，DOM 锚点根本找不到它。
+// dropVis = 被裁掉的**可见行数**；用旧高度索引取这些行的高度和（本调用必须早于 syncIndex 重建索引）。
+function compensateRemovedRows(dropVis: number) {
+  const el = flowEl.value;
+  if (!el || dropVis <= 0) return;
+  const removed = prefixTo(dropVis);
+  if (removed <= 0) return;
+  selfScrollUntil = performance.now() + 120;
+  el.scrollTop = Math.max(0, el.scrollTop - removed);
+  scrollTop.value = el.scrollTop;
+}
+
+// 行 id → 下标（重建前后各查一次，用来算被裁掉了多少可见行）
+function indexOfId(rows: SessionMessage[], id: string) {
+  for (let i = 0; i < rows.length; i++) if (rows[i].id === id) return i;
+  return -1;
+}
 
 const range = computed(() => {
   version.value;
@@ -562,10 +648,13 @@ const queueMeasure = () => {
 // estH 与“已测行统计”必须一起复位：否则旧字号阶段测出的大行高会继续当作未渲染行的估计值，
 // 让 scrollHeight 虚增（滚动条偏长、贴底失效）。
 const invalidateHeights = () => {
+  // 高度整体失效：跟随状态下由 stickToBottom 兜底，否则靠锚点把阅读位置钉住
+  const anchor = props.autoScroll && !followPaused ? null : captureViewAnchor();
   estH = estimateFor(fontSize.value, showMessageMeta.value);
   sampleCount = 0;
   samplePos = 0;
   blkMeasured.fill(0);
+  sampled.fill(0);
   if (nRows > 0) hArr.fill(0, 0, nRows);
   for (let b = 0; b < blkSum.length; b++) blkSum[b] = blockCount(b) * estH;
   rebuildTree();
@@ -578,6 +667,11 @@ const invalidateHeights = () => {
     void nextTick(() => {
       queueMeasure();
       stickToBottom();
+    });
+  } else if (anchor) {
+    void nextTick(() => {
+      restoreViewAnchor(anchor);
+      queueMeasure();
     });
   }
 };
